@@ -1,5 +1,5 @@
 // Bump VERSION on each release so installed copies pick up the change.
-const VERSION = "v1";
+const VERSION = "v2";
 const SHELL = `shell-${VERSION}`;
 const IMAGES = "posters-v1";
 const SHELL_FILES = ["/", "/index.html", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];

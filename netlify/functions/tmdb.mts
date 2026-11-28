@@ -5,13 +5,13 @@ import type { Config, Context } from "@netlify/functions"
 
 // Only these TMDB endpoints can be called through the proxy.
 const ALLOWED = [
-  /^discover\/movie$/,
-  /^trending\/movie\/(day|week)$/,
-  /^movie\/\d+$/,
-  /^movie\/\d+\/watch\/providers$/,
-  /^watch\/providers\/movie$/,
-  /^genre\/movie\/list$/,
-  /^search\/movie$/,
+  /^discover\/(movie|tv)$/,
+  /^trending\/(movie|tv)\/(day|week)$/,
+  /^(movie|tv)\/\d+$/,
+  /^(movie|tv)\/\d+\/watch\/providers$/,
+  /^watch\/providers\/(movie|tv)$/,
+  /^genre\/(movie|tv)\/list$/,
+  /^search\/(movie|tv)$/,
 ]
 
 export default async (req: Request, context: Context) => {

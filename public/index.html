@@ -57,6 +57,12 @@
   }
   .search-row input:focus { border-color: var(--accent); }
 
+  .types { display: flex; margin-top: 10px; background: var(--panel); border-radius: 12px; padding: 3px; }
+  .type {
+    flex: 1; padding: 9px 0; border: 0; border-radius: 9px; background: transparent;
+    color: var(--muted); font-weight: 700; font-size: 15px; cursor: pointer;
+  }
+  .type.on { background: var(--panel-2); color: var(--text); box-shadow: 0 1px 0 rgba(255,255,255,0.06) inset; }
   .tabs { display: flex; gap: 6px; margin-top: 10px; }
   .tab {
     flex: 1; padding: 8px 0; border-radius: 10px; border: 0;
@@ -192,6 +198,10 @@
   <div class="search-row" id="searchRow">
     <input id="searchInput" type="search" placeholder="Search movies on your services" autocomplete="off">
   </div>
+  <div class="types" id="types">
+    <button class="type on" data-type="movie">Movies</button>
+    <button class="type" data-type="tv">TV Shows</button>
+  </div>
   <div class="tabs" id="tabs">
     <button class="tab on" data-sort="trending">Trending</button>
     <button class="tab" data-sort="new">New</button>
@@ -230,9 +240,11 @@
   ];
 
   const state = {
+    type: "movie",
     sort: "trending",
     service: "all",
     genre: null,
+    genres: { movie: [], tv: [] },
     query: "",
     page: 0,
     totalPages: 1,
@@ -267,13 +279,14 @@
 
   // Cache provider lookups per movie so scrolling back is instant.
   const provCache = new Map();
-  function movieProviders(id) {
-    if (!provCache.has(id)) {
-      provCache.set(id, api(`movie/${id}/watch/providers`)
+  function titleProviders(type, id) {
+    const key = type + id;
+    if (!provCache.has(key)) {
+      provCache.set(key, api(`${type}/${id}/watch/providers`)
         .then((d) => (d.results && d.results[REGION] && d.results[REGION].flatrate) || [])
         .catch(() => []));
     }
-    return provCache.get(id);
+    return provCache.get(key);
   }
 
   // Run provider lookups a few at a time instead of all at once.
@@ -293,19 +306,29 @@
 
   // ---- Setup ----
   async function loadProviders() {
-    const cached = store.get("providers_v1", null);
+    const cached = store.get("providers_v2", null);
     if (cached && Date.now() - cached.t < 7 * 864e5) return cached.list;
-    const d = await api("watch/providers/movie", { watch_region: REGION });
-    store.set("providers_v1", { t: Date.now(), list: d.results });
-    return d.results;
+    const [m, t] = await Promise.all([
+      api("watch/providers/movie", { watch_region: REGION }),
+      api("watch/providers/tv", { watch_region: REGION }),
+    ]);
+    const byId = new Map();
+    for (const p of [...(m.results || []), ...(t.results || [])]) if (!byId.has(p.provider_id)) byId.set(p.provider_id, p);
+    const list = [...byId.values()];
+    store.set("providers_v2", { t: Date.now(), list });
+    return list;
   }
 
   async function loadGenres() {
-    const cached = store.get("genres_v1", null);
+    const cached = store.get("genres_v2", null);
     if (cached && Date.now() - cached.t < 30 * 864e5) return cached.list;
-    const d = await api("genre/movie/list", { language: "en-CA" });
-    store.set("genres_v1", { t: Date.now(), list: d.genres });
-    return d.genres;
+    const [m, t] = await Promise.all([
+      api("genre/movie/list", { language: "en-CA" }),
+      api("genre/tv/list", { language: "en-CA" }),
+    ]);
+    const list = { movie: m.genres || [], tv: t.genres || [] };
+    store.set("genres_v2", { t: Date.now(), list });
+    return list;
   }
 
   function renderServiceChips() {
@@ -327,7 +350,8 @@
     }
   }
 
-  function renderGenreChips(genres) {
+  function renderGenreChips() {
+    const genres = state.genres[state.type] || [];
     const wrap = $("genres");
     wrap.innerHTML = "";
     const mk = (label, id) => {
@@ -373,17 +397,20 @@
       language: "en-CA",
       include_adult: "false",
     };
+    if (state.type === "tv") delete p.include_adult;
     if (state.genre) p.with_genres = state.genre;
+    const tv = state.type === "tv";
+    const dateField = tv ? "first_air_date" : "primary_release_date";
     if (state.sort === "trending") {
       p.sort_by = "popularity.desc";
-      p["vote_count.gte"] = 20;
+      p["vote_count.gte"] = tv ? 10 : 20;
     } else if (state.sort === "new") {
-      p.sort_by = "primary_release_date.desc";
-      p["primary_release_date.lte"] = today();
-      p["vote_count.gte"] = 15;
+      p.sort_by = dateField + ".desc";
+      p[dateField + ".lte"] = today();
+      p["vote_count.gte"] = tv ? 5 : 15;
     } else {
       p.sort_by = "vote_average.desc";
-      p["vote_count.gte"] = 1500;
+      p["vote_count.gte"] = tv ? 500 : 1500;
     }
     return p;
   }
@@ -397,9 +424,9 @@
       const page = state.page + 1;
       let data;
       if (state.query) {
-        data = await api("search/movie", { query: state.query, page, region: REGION, include_adult: "false", language: "en-CA" });
+        data = await api(`search/${state.type}`, { query: state.query, page, include_adult: "false", language: "en-CA" });
       } else {
-        data = await api("discover/movie", discoverParams(page));
+        data = await api(`discover/${state.type}`, discoverParams(page));
       }
       if (myReset !== resetToken) return;
       state.page = page;
@@ -428,6 +455,8 @@
 
   function addCard(m) {
     state.count++;
+    const type = state.type;
+    m.title = m.title || m.name || "";
     const b = document.createElement("button");
     b.className = "card";
     b.setAttribute("aria-label", m.title);
@@ -438,12 +467,12 @@
       : `<div class="noposter">${escapeHtml(m.title)}</div>${rank}${score}<span class="svc"></span>`;
     const img = b.querySelector("img.poster");
     if (img) img.onload = () => img.classList.add("loaded");
-    b.onclick = () => openDetail(m.id);
+    b.onclick = () => openDetail(type, m.id);
     grid.appendChild(b);
 
     // Badge each poster with the service(s) it's on.
     enqueue(async () => {
-      const list = await movieProviders(m.id);
+      const list = await titleProviders(type, m.id);
       const keys = [...new Set(list.map((p) => state.idToService[p.provider_id]).filter(Boolean))];
       const svc = b.querySelector(".svc");
       svc.innerHTML = keys.map((k) => state.providerLogos[k] ? `<img src="${IMG}w92${state.providerLogos[k]}" alt="">` : "").join("");
@@ -470,7 +499,7 @@
 
   // ---- Detail sheet ----
   const sheet = $("sheet"), sheetBg = $("sheetBg");
-  async function openDetail(id) {
+  async function openDetail(type, id) {
     sheet.innerHTML = '<button class="close" aria-label="Close">×</button><div class="spinner" style="margin:60px auto"></div>';
     sheet.querySelector(".close").onclick = closeDetail;
     sheet.scrollTop = 0;
@@ -478,8 +507,9 @@
     sheetBg.classList.add("open");
     history.pushState({ sheet: true }, "");
     try {
-      const m = await api(`movie/${id}`, { append_to_response: "credits,watch/providers,release_dates", language: "en-CA" });
-      renderDetail(m);
+      const extra = type === "tv" ? "credits,watch/providers,content_ratings" : "credits,watch/providers,release_dates";
+      const m = await api(`${type}/${id}`, { append_to_response: extra, language: "en-CA" });
+      renderDetail(m, type);
     } catch {
       sheet.innerHTML = '<button class="close" aria-label="Close">×</button><div class="status">Couldn\'t load this one.</div>';
       sheet.querySelector(".close").onclick = closeDetail;
@@ -487,6 +517,11 @@
   }
 
   function certification(m) {
+    if (m.content_ratings) {
+      const cr = m.content_ratings.results || [];
+      const r = cr.find((x) => x.iso_3166_1 === "CA" && x.rating) || cr.find((x) => x.iso_3166_1 === "US" && x.rating);
+      return r ? r.rating : "";
+    }
     const rd = (m.release_dates && m.release_dates.results) || [];
     const pick = (cc) => {
       const r = rd.find((x) => x.iso_3166_1 === cc);
@@ -496,9 +531,16 @@
     return pick("CA") || pick("US") || "";
   }
 
-  function renderDetail(m) {
-    const year = (m.release_date || "").slice(0, 4);
-    const runtime = m.runtime ? `${Math.floor(m.runtime / 60)}h ${m.runtime % 60}m` : "";
+  function renderDetail(m, type) {
+    const tv = type === "tv";
+    m.title = m.title || m.name || "";
+    let year = (m.release_date || m.first_air_date || "").slice(0, 4);
+    if (tv && year) {
+      const end = (m.last_air_date || "").slice(0, 4);
+      year = m.in_production ? `${year} to now` : end && end !== year ? `${year} to ${end}` : year;
+    }
+    let runtime = m.runtime ? `${Math.floor(m.runtime / 60)}h ${m.runtime % 60}m` : "";
+    if (tv) runtime = m.number_of_seasons ? `${m.number_of_seasons} season${m.number_of_seasons === 1 ? "" : "s"}` : "";
     const genres = (m.genres || []).map((g) => g.name).slice(0, 3).join(", ");
     const cert = certification(m);
     const rating = m.vote_average ? `<b>★ ${m.vote_average.toFixed(1)}</b>` : "";
@@ -522,7 +564,14 @@
         ${c.profile_path ? `<img loading="lazy" src="${IMG}w185${c.profile_path}" alt="">` : '<div class="ph"></div>'}
         <b>${escapeHtml(c.name)}</b>${escapeHtml(c.character || "")}
       </div>`).join("");
-    const director = ((m.credits && m.credits.crew) || []).filter((c) => c.job === "Director").map((c) => c.name).join(", ");
+    const director = tv
+      ? (m.created_by || []).map((c) => c.name).join(", ")
+      : ((m.credits && m.credits.crew) || []).filter((c) => c.job === "Director").map((c) => c.name).join(", ");
+    let next = "";
+    if (tv && m.next_episode_to_air && m.next_episode_to_air.air_date) {
+      const d = new Date(m.next_episode_to_air.air_date + "T12:00:00");
+      next = `<div class="section"><div class="label">Next episode</div>${d.toLocaleDateString("en-CA", { weekday: "short", month: "short", day: "numeric" })} (S${m.next_episode_to_air.season_number} E${m.next_episode_to_air.episode_number})</div>`;
+    }
 
     const bd = m.backdrop_path || m.poster_path;
     sheet.innerHTML = `
@@ -535,7 +584,8 @@
         <div class="meta">${meta}</div>
         ${where}
         ${m.overview ? `<div class="overview">${escapeHtml(m.overview)}</div>` : ""}
-        ${director ? `<div class="section"><div class="label">Director</div>${escapeHtml(director)}</div>` : ""}
+        ${next}
+        ${director ? `<div class="section"><div class="label">${tv ? "Created by" : "Director"}</div>${escapeHtml(director)}</div>` : ""}
         ${cast ? `<div class="section"><div class="label">Cast</div><div class="cast">${cast}</div></div>` : ""}
       </div>`;
     sheet.querySelector(".close").onclick = closeDetail;
@@ -560,6 +610,18 @@
   });
 
   // ---- Controls ----
+  $("types").addEventListener("click", (e) => {
+    const t = e.target.closest(".type");
+    if (!t || t.dataset.type === state.type) return;
+    document.querySelectorAll(".type").forEach((x) => x.classList.toggle("on", x === t));
+    state.type = t.dataset.type;
+    state.genre = null;
+    store.set("type", state.type);
+    searchInput.placeholder = state.type === "tv" ? "Search shows on your services" : "Search movies on your services";
+    renderGenreChips();
+    reset();
+  });
+
   $("tabs").addEventListener("click", (e) => {
     const t = e.target.closest(".tab");
     if (!t) return;
@@ -592,10 +654,11 @@
 
   function showSetup() {
     $("tabs").style.display = "none";
+    $("types").style.display = "none";
     statusEl.innerHTML = `
       <div class="setup">
         <h2>One step left</h2>
-        The app needs a free TMDB key to load movies and posters.
+        The app needs a free TMDB key to load movies, shows and posters.
         <ol>
           <li>Sign up at <code>themoviedb.org</code>, then go to Settings, API, and request a free key (personal use).</li>
           <li>Copy the <b>API Read Access Token</b>.</li>
@@ -624,8 +687,12 @@
       }
       const saved = store.get("service", "all");
       state.service = saved === "all" || (state.providerIds[saved] || []).length ? saved : "all";
+      state.genres = genres;
+      state.type = store.get("type", "movie") === "tv" ? "tv" : "movie";
+      document.querySelectorAll(".type").forEach((x) => x.classList.toggle("on", x.dataset.type === state.type));
+      if (state.type === "tv") searchInput.placeholder = "Search shows on your services";
       renderServiceChips();
-      renderGenreChips(genres);
+      renderGenreChips();
       statusEl.innerHTML = "";
       loadPage();
     } catch (e) {

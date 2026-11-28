@@ -1,7 +1,7 @@
 {
   "name": "Now Streaming",
   "short_name": "Streaming",
-  "description": "What's trending on Netflix, Prime Video, Crave and more in Canada",
+  "description": "Trending movies and shows on Netflix, Prime Video, Crave and more in Canada",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
