@@ -1,0 +1,8 @@
+{
+  "name": "now-streaming",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@netlify/functions": "^6.1.2"
+  }
+}
