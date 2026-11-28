@@ -196,7 +196,7 @@
     </button>
   </div>
   <div class="search-row" id="searchRow">
-    <input id="searchInput" type="search" placeholder="Search movies on your services" autocomplete="off">
+    <input id="searchInput" type="search" placeholder="Search movies" autocomplete="off">
   </div>
   <div class="types" id="types">
     <button class="type on" data-type="movie">Movies</button>
@@ -237,6 +237,7 @@
     { key: "crave", label: "Crave", match: /^crave/i },
     { key: "disney", label: "Disney+", match: /^disney plus$/i },
     { key: "apple", label: "Apple TV+", match: /^apple tv(\+| plus)?$/i },
+    { key: "paramount", label: "Paramount+", match: /^paramount\+?( plus)?$/i },
   ];
 
   const state = {
@@ -252,6 +253,7 @@
     seen: new Set(),
     count: 0,
     providerIds: {},   // service key -> [TMDB provider ids]
+    allProviderIds: [], // every subscription service TMDB knows about in Canada
     providerLogos: {}, // service key -> logo path
     idToService: {},   // TMDB provider id -> service key
   };
@@ -336,7 +338,7 @@
     wrap.innerHTML = "";
     const all = document.createElement("button");
     all.className = "chip text-only" + (state.service === "all" ? " on" : "");
-    all.textContent = "All my services";
+    all.textContent = "All services";
     all.onclick = () => setService("all");
     wrap.appendChild(all);
     for (const s of SERVICES) {
@@ -379,7 +381,7 @@
 
   // ---- Feed ----
   function activeProviderIds() {
-    if (state.service === "all") return SERVICES.flatMap((s) => state.providerIds[s.key] || []);
+    if (state.service === "all") return state.allProviderIds;
     return state.providerIds[state.service] || [];
   }
 
@@ -464,7 +466,7 @@
   }
 
   // Trending uses TMDB's real "trending this week" list (what people are
-  // watching right now), then keeps only titles streaming on your services
+  // watching right now), then keeps only titles on a subscription service
   // in Canada. Keeps pulling pages until it has enough to show.
   async function loadTrending(myReset) {
     const wanted = new Set(activeProviderIds());
@@ -479,7 +481,8 @@
       if (state.genre) items = items.filter((m) => (m.genre_ids || []).includes(state.genre));
       const type = state.type;
       const checks = await Promise.all(items.map((m) =>
-        titleProviders(type, m.id).then((list) => list.some((p) => wanted.has(p.provider_id)))));
+        titleProviders(type, m.id).then((list) =>
+          state.service === "all" ? list.length > 0 : list.some((p) => wanted.has(p.provider_id)))));
       if (myReset !== resetToken) return;
       items.forEach((m, i) => {
         if (!checks[i]) return;
@@ -511,9 +514,19 @@
     // Badge each poster with the service(s) it's on.
     enqueue(async () => {
       const list = await titleProviders(type, m.id);
-      const keys = [...new Set(list.map((p) => state.idToService[p.provider_id]).filter(Boolean))];
+      const logos = [];
+      const used = new Set();
+      for (const p of list) {
+        const k = state.idToService[p.provider_id];
+        const logo = k ? state.providerLogos[k] : p.logo_path;
+        const dedupe = k || p.provider_id;
+        if (!logo || used.has(dedupe)) continue;
+        used.add(dedupe);
+        logos.push({ logo, mine: !!k });
+      }
+      logos.sort((a, b) => b.mine - a.mine);
       const svc = b.querySelector(".svc");
-      svc.innerHTML = keys.map((k) => state.providerLogos[k] ? `<img src="${IMG}w92${state.providerLogos[k]}" alt="">` : "").join("");
+      svc.innerHTML = logos.slice(0, 3).map((l) => `<img src="${IMG}w92${l.logo}" alt="">`).join("");
     });
   }
 
@@ -655,7 +668,7 @@
     state.type = t.dataset.type;
     state.genre = null;
     store.set("type", state.type);
-    searchInput.placeholder = state.type === "tv" ? "Search shows on your services" : "Search movies on your services";
+    searchInput.placeholder = state.type === "tv" ? "Search shows" : "Search movies";
     renderGenreChips();
     reset();
   });
@@ -715,6 +728,7 @@
     statusEl.innerHTML = '<div class="spinner"></div>';
     try {
       const [providers, genres] = await Promise.all([loadProviders(), loadGenres()]);
+      state.allProviderIds = providers.map((p) => p.provider_id);
       for (const s of SERVICES) {
         const hits = providers.filter((p) => s.match.test(p.provider_name));
         state.providerIds[s.key] = hits.map((p) => p.provider_id);
@@ -728,7 +742,7 @@
       state.genres = genres;
       state.type = store.get("type", "movie") === "tv" ? "tv" : "movie";
       document.querySelectorAll(".type").forEach((x) => x.classList.toggle("on", x.dataset.type === state.type));
-      if (state.type === "tv") searchInput.placeholder = "Search shows on your services";
+      if (state.type === "tv") searchInput.placeholder = "Search shows";
       renderServiceChips();
       renderGenreChips();
       statusEl.innerHTML = "";
