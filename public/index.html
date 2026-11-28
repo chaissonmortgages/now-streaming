@@ -116,8 +116,8 @@
   }
   .score {
     position: absolute; top: 6px; right: 6px;
-    background: rgba(0,0,0,0.72); font-size: 11px; font-weight: 700;
-    padding: 2px 6px; border-radius: 6px; color: #ffd166;
+    background: rgba(0,0,0,0.72); font-size: 10px; font-weight: 700;
+    padding: 2px 6px; border-radius: 6px; color: #7fd6f0;
   }
   .svc {
     position: absolute; bottom: 6px; left: 6px; display: flex; gap: 3px;
@@ -173,6 +173,17 @@
   .detail h2 { margin: 0; font-size: 24px; line-height: 1.15; }
   .meta { color: var(--muted); font-size: 13px; margin-top: 6px; }
   .meta b { color: #ffd166; }
+  .scores { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+  .scorebox {
+    background: var(--panel-2); border-radius: 10px; padding: 8px 12px; min-width: 84px;
+  }
+  .scorebox .v { font-size: 18px; font-weight: 800; line-height: 24px; height: 24px; display: flex; align-items: center; gap: 4px; }
+  .scorebox .k { font-size: 11px; color: var(--muted); margin-top: 1px; }
+  .scorebox.fresh .v { color: #ff5a4a; }
+  .scorebox.imdb .v { color: #f5c518; }
+  .scorebox.mc .v { color: #6fcf6f; }
+  .scorebox.tmdb .v { color: #01b4e4; }
+  .awards { margin-top: 10px; font-size: 13px; color: #d6dae4; }
   .where { margin-top: 16px; }
   .label { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 8px; }
   .providers { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -502,7 +513,7 @@
     b.className = "card";
     b.setAttribute("aria-label", m.title);
     const rank = state.sort === "trending" && !state.query && !state.genre ? `<span class="rank">${state.count}</span>` : "";
-    const score = m.vote_average ? `<span class="score">★ ${m.vote_average.toFixed(1)}</span>` : "";
+    const score = m.vote_average ? `<span class="score">TMDB ${m.vote_average.toFixed(1)}</span>` : "";
     b.innerHTML = m.poster_path
       ? `<img class="poster" loading="lazy" src="${IMG}w342${m.poster_path}" alt="">${rank}${score}<span class="svc"></span>`
       : `<div class="noposter">${escapeHtml(m.title)}</div>${rank}${score}<span class="svc"></span>`;
@@ -551,6 +562,7 @@
   // ---- Detail sheet ----
   const sheet = $("sheet"), sheetBg = $("sheetBg");
   async function openDetail(type, id) {
+    sheet.dataset.id = String(id);
     sheet.innerHTML = '<button class="close" aria-label="Close">×</button><div class="spinner" style="margin:60px auto"></div>';
     sheet.querySelector(".close").onclick = closeDetail;
     sheet.scrollTop = 0;
@@ -558,7 +570,7 @@
     sheetBg.classList.add("open");
     history.pushState({ sheet: true }, "");
     try {
-      const extra = type === "tv" ? "credits,watch/providers,content_ratings" : "credits,watch/providers,release_dates";
+      const extra = type === "tv" ? "credits,watch/providers,content_ratings,external_ids" : "credits,watch/providers,release_dates";
       const m = await api(`${type}/${id}`, { append_to_response: extra, language: "en-CA" });
       renderDetail(m, type);
     } catch {
@@ -594,8 +606,9 @@
     if (tv) runtime = m.number_of_seasons ? `${m.number_of_seasons} season${m.number_of_seasons === 1 ? "" : "s"}` : "";
     const genres = (m.genres || []).map((g) => g.name).slice(0, 3).join(", ");
     const cert = certification(m);
-    const rating = m.vote_average ? `<b>★ ${m.vote_average.toFixed(1)}</b>` : "";
-    const meta = [rating, year, runtime, cert, genres].filter(Boolean).join(" · ");
+    const meta = [year, runtime, cert, genres].filter(Boolean).join(" · ");
+    const tmdbBox = m.vote_average
+      ? `<div class="scorebox tmdb"><div class="v">${m.vote_average.toFixed(1)}</div><div class="k">TMDB users</div></div>` : "";
 
     const wp = (m["watch/providers"] && m["watch/providers"].results && m["watch/providers"].results[REGION]) || {};
     const stream = wp.flatrate || [];
@@ -633,6 +646,8 @@
       <div class="detail">
         <h2>${escapeHtml(m.title)}</h2>
         <div class="meta">${meta}</div>
+        <div class="scores" id="scores">${tmdbBox}</div>
+        <div class="awards" id="awards"></div>
         ${where}
         ${m.overview ? `<div class="overview">${escapeHtml(m.overview)}</div>` : ""}
         ${next}
@@ -640,6 +655,43 @@
         ${cast ? `<div class="section"><div class="label">Cast</div><div class="cast">${cast}</div></div>` : ""}
       </div>`;
     sheet.querySelector(".close").onclick = closeDetail;
+
+    const imdbId = m.imdb_id || (m.external_ids && m.external_ids.imdb_id);
+    if (imdbId) loadOutsideScores(imdbId, sheet.dataset.id);
+  }
+
+  // Rotten Tomatoes, IMDb and Metacritic scores come from OMDb.
+  const omdbCache = new Map();
+  async function loadOutsideScores(imdbId, tmdbId) {
+    let d = omdbCache.get(imdbId);
+    if (!d) {
+      try {
+        const res = await fetch(`/api/omdb?i=${imdbId}`);
+        if (!res.ok) return;
+        d = await res.json();
+        if (d.Response === "False") return;
+        omdbCache.set(imdbId, d);
+      } catch { return; }
+    }
+    const box = document.getElementById("scores");
+    if (!box || sheet.dataset.id !== tmdbId) return;
+    const ratings = d.Ratings || [];
+    const get = (src) => (ratings.find((r) => r.Source === src) || {}).Value;
+    const rt = get("Rotten Tomatoes");
+    const html = [];
+    if (rt) {
+      const n = parseInt(rt, 10);
+      html.push(`<div class="scorebox fresh"><div class="v">${n >= 60 ? "🍅" : "🤢"} ${escapeHtml(rt)}</div><div class="k">Rotten Tomatoes</div></div>`);
+    }
+    if (d.imdbRating && d.imdbRating !== "N/A") {
+      html.push(`<div class="scorebox imdb"><div class="v">${escapeHtml(d.imdbRating)}</div><div class="k">IMDb</div></div>`);
+    }
+    if (d.Metascore && d.Metascore !== "N/A") {
+      html.push(`<div class="scorebox mc"><div class="v">${escapeHtml(d.Metascore)}</div><div class="k">Metacritic</div></div>`);
+    }
+    box.insertAdjacentHTML("afterbegin", html.join(""));
+    const aw = document.getElementById("awards");
+    if (aw && d.Awards && d.Awards !== "N/A") aw.textContent = "🏆 " + d.Awards;
   }
 
   function closeDetail(fromPop) {
