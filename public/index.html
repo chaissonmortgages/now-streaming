@@ -406,6 +406,8 @@
       p["vote_count.gte"] = tv ? 10 : 20;
     } else if (state.sort === "new") {
       p.sort_by = dateField + ".desc";
+      const yearAgo = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10);
+      p[dateField + ".gte"] = yearAgo;
       p[dateField + ".lte"] = today();
       p["vote_count.gte"] = tv ? 5 : 15;
     } else {
@@ -421,6 +423,10 @@
     statusEl.innerHTML = '<div class="spinner"></div>';
     const myReset = resetToken;
     try {
+      if (state.sort === "trending" && !state.query) {
+        await loadTrending(myReset);
+        return;
+      }
       const page = state.page + 1;
       let data;
       if (state.query) {
@@ -434,13 +440,7 @@
       const fresh = (data.results || []).filter((m) => !state.seen.has(m.id));
       fresh.forEach((m) => state.seen.add(m.id));
       fresh.forEach(addCard);
-      if (!grid.children.length) {
-        statusEl.innerHTML = `<div class="status">${state.query ? "No matches." : "Nothing here right now. Try another service or genre."}</div>`;
-      } else if (state.page >= state.totalPages) {
-        statusEl.innerHTML = '<div class="status">That is everything.</div>';
-      } else {
-        statusEl.innerHTML = "";
-      }
+      finishStatus();
     } catch (e) {
       if (e.code === "no_key") return showSetup();
       statusEl.innerHTML = '<div class="status">Couldn\'t load movies. Pull down to refresh or try again in a minute.</div>';
@@ -451,6 +451,44 @@
     requestAnimationFrame(() => {
       if (nearBottom()) loadPage();
     });
+  }
+
+  function finishStatus() {
+    if (!grid.children.length) {
+      statusEl.innerHTML = `<div class="status">${state.query ? "No matches." : "Nothing here right now. Try another service or genre."}</div>`;
+    } else if (state.page >= state.totalPages) {
+      statusEl.innerHTML = '<div class="status">That is everything.</div>';
+    } else {
+      statusEl.innerHTML = "";
+    }
+  }
+
+  // Trending uses TMDB's real "trending this week" list (what people are
+  // watching right now), then keeps only titles streaming on your services
+  // in Canada. Keeps pulling pages until it has enough to show.
+  async function loadTrending(myReset) {
+    const wanted = new Set(activeProviderIds());
+    let added = 0;
+    while (added < 12 && state.page < state.totalPages) {
+      const page = state.page + 1;
+      const data = await api(`trending/${state.type}/week`, { page, language: "en-CA" });
+      if (myReset !== resetToken) return;
+      state.page = page;
+      state.totalPages = Math.min(data.total_pages || 1, 30);
+      let items = (data.results || []).filter((m) => !state.seen.has(m.id));
+      if (state.genre) items = items.filter((m) => (m.genre_ids || []).includes(state.genre));
+      const type = state.type;
+      const checks = await Promise.all(items.map((m) =>
+        titleProviders(type, m.id).then((list) => list.some((p) => wanted.has(p.provider_id)))));
+      if (myReset !== resetToken) return;
+      items.forEach((m, i) => {
+        if (!checks[i]) return;
+        state.seen.add(m.id);
+        addCard(m);
+        added++;
+      });
+    }
+    finishStatus();
   }
 
   function addCard(m) {
